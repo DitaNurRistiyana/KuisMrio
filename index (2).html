@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Kiko di Kota Sirkuit</title>
+<meta name="claude:search" content="Game platformer 2D retro 8-bit berisi kuis Informatika kelas 7. Pemain menggerakkan robot Kiko, menjawab lima terminal kuis, menginjak bug, dan meraih menara pemancar. Bisa dimainkan dengan keyboard atau tombol sentuh.">
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+<style>
+:root{box-sizing:border-box;--bg:#e8e6f5;--fg:#1d1740;--panel:#fff;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#110d26;--fg:#f1efff;--panel:#211a47}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#110d26;--fg:#f1efff;--panel:#211a47}
+*{box-sizing:inherit}
+body{margin:0;background:var(--bg);color:var(--fg);font:10px/1.8 'Press Start 2P',monospace;text-align:center;user-select:none;-webkit-user-select:none}
+canvas{display:block;margin:auto;width:min(100%,960px,calc((100vh - 110px)*16/9));min-width:300px;image-rendering:pixelated}
+#pad{display:flex;justify-content:space-between;max-width:960px;margin:8px auto;padding:0 12px;touch-action:none}
+button{font:inherit;color:var(--fg);background:var(--panel);border:3px solid var(--fg);padding:14px 18px;cursor:pointer;touch-action:none}
+button:focus-visible{outline:3px solid #ffd23f}
+#modal{position:fixed;inset:0;background:#0009;display:none;place-items:center;padding:12px;overflow:auto}
+#box{background:var(--panel);border:4px solid var(--fg);box-shadow:0 0 0 4px #35c9c0;padding:16px;width:min(100%,520px);max-height:100%;overflow:auto}
+#box button{display:block;width:100%;margin:8px 0;text-align:left;padding:10px}
+</style>
+</head>
+<body>
+<canvas id="c" width="384" height="216" aria-label="Layar permainan"></canvas>
+<div id="pad"><div><button data-k="l" aria-label="Kiri">◀</button> <button data-k="r" aria-label="Kanan">▶</button></div><button id="mute" aria-label="Suara hidup atau mati">♪ ON</button><button data-k="j">LOMPAT</button></div>
+<div id="modal" role="dialog"><div id="box"></div></div>
+<script>
+const g=document.getElementById('c').getContext('2d'),modal=document.getElementById('modal'),box=document.getElementById('box');
+const Q=[
+['Perangkat yang dipakai untuk mengetik huruf dan angka adalah …',['Monitor','Keyboard','Speaker','Proyektor'],1,'Keyboard adalah perangkat masukan untuk mengetik.'],
+['Bagian komputer yang sering disebut “otak” karena memproses perintah adalah …',['RAM','Harddisk','CPU','Power supply'],2,'CPU (prosesor) menjalankan dan mengolah instruksi.'],
+['Manakah yang termasuk sistem operasi?',['Linux','Pengolah kata','Peramban web','Pemutar musik'],0,'Linux adalah sistem operasi. Pilihan lain adalah aplikasi.'],
+['Bilangan desimal 5 jika ditulis dalam biner adalah …',['110','011','100','101'],3,'5 = 4 + 0 + 1, sehingga ditulis 101.'],
+['x = 3. Lalu x = x + 4. Kemudian ulangi 2 kali: x = x × 2. Nilai akhir x adalah …',['14','22','28','56'],2,'x menjadi 7, lalu 14, lalu 28.']];
+const GROUND=[[0,560],[608,448],[1104,496],[1652,428],[2132,388]];
+const BRICK=[[336,132,48],[400,132,48],[720,132,96],[848,84,48],[1250,132,64],[1346,84,48],[1852,132,48],[1916,132,48],[1980,84,64]];
+const BLOCK=[[176,128],[384,132],[1072,112],[1362,36],[1900,132]];
+let p,cam,blocks,foes,coins,score,coin,time,msg,msgT,state,check,pops;
+const key={l:0,r:0,j:0};let jumpHeld=0;
+function reset(){
+ p={x:30,y:166,w:12,h:18,vx:0,vy:0,on:0,face:1,hurt:0,turbo:0,coy:0};
+ cam=0;score=0;coin=0;time=400*60;check=30;pops=[];state='play';modal.style.display='none';
+ blocks=BLOCK.map((b,i)=>({x:b[0],y:b[1],w:16,h:16,i,done:0}));
+ foes=[[290,230,320,184],[700,650,800,184],[760,720,802,132],[1180,1140,1240,184],[1370,1346,1380,84],[1800,1750,1860,184],[2000,1980,2030,84]].map(f=>({x:f[0],a:f[1],b:f[2],y:f[3]-12,w:14,h:12,v:.5,dead:0}));
+ coins=[240,260,576,744,770,864,1270,1620,1990,2014,2104].map((x,i)=>({x,y:[150,150,120,108,108,60,108,120,60,60,120][i]}));
+ say('Aktifkan 5 terminal kuis, lalu raih menara!',220);
+}
+let ac,muted=0,beat=0;
+function unlock(){try{ac=ac||new (window.AudioContext||window.webkitAudioContext)();if(ac.state!='running')ac.resume()}catch(e){}}
+addEventListener('pointerdown',unlock);addEventListener('pointerup',unlock);addEventListener('keydown',unlock);
+function snd(notes,d=.08,type='square',vol=.06){
+ if(!ac||muted)return;
+ notes.forEach((f,i)=>{if(!f)return;const o=ac.createOscillator(),v=ac.createGain(),t=ac.currentTime+i*d;o.type=type;o.frequency.value=f;v.gain.setValueAtTime(vol,t);v.gain.exponentialRampToValueAtTime(.001,t+d);o.connect(v).connect(ac.destination);o.start(t);o.stop(t+d)});
+}
+const LEAD=[294,0,440,370,0,494,440,0,370,330,0,294,330,370,0,0,392,0,587,494,0,440,392,0,330,370,0,440,330,294,0,0],BASS=[147,147,185,220,196,196,165,220];
+function music(){if(++beat%10)return;const n=beat/10-1;snd([LEAD[n%32]],.14,'square',.02);if(n%4==0)snd([BASS[(n/4)%8]],.3,'triangle',.07)}
+document.getElementById('mute').onclick=e=>{muted=!muted;e.target.textContent=muted?'♪ OFF':'♪ ON';e.target.blur()};
+function say(t,n=120){msg=t;msgT=n}
+const solids=()=>[...GROUND.map(a=>({x:a[0],y:184,w:a[1],h:32})),...BRICK.map(a=>({x:a[0],y:a[1],w:a[2],h:16})),...blocks];
+const hit=(a,b)=>a.x<b.x+b.w&&a.x+a.w>b.x&&a.y<b.y+b.h&&a.y+a.h>b.y;
+function penalty(){snd([220,165,110],.1,'sawtooth');score=Math.max(0,score-100);coin=Math.max(0,coin-1)}
+function show(html){state='pause';key.l=key.r=key.j=0;box.innerHTML=html;modal.style.display='grid'}
+function close(){modal.style.display='none';state='play';if(!p.on&&!GROUND.some(a=>p.x+p.w>a[0]&&p.x<a[0]+a[1]))p.vy=-4.8}
+function btn(t,fn){const b=document.createElement('button');b.textContent=t;b.onclick=fn;box.appendChild(b);return b}
+function quiz(b){
+ const q=Q[b.i];
+ show(`<p>Terminal ${b.i+1} dari 5</p><p>${q[0]}</p>`);
+ q[1].forEach((o,n)=>btn('ABCD'[n]+'. '+o,()=>{
+  if(n==q[2]){snd([523,659,784,1047],.1);b.done=1;score+=1000;coin+=5;p.turbo=600;pops.push({x:b.x+2,y:b.y-14,t:90});
+   show(`<p>Benar! Hebat.</p><p>+1000 skor, +5 koin, Chip Turbo aktif.</p>`);}
+  else snd([200,140],.22,'triangle',.14),show(`<p>Belum tepat.</p><p>Jawaban: ${'ABCD'[q[2]]}. ${q[1][q[2]]}</p><p>${q[3]}</p><p>Sundul lagi terminalnya.</p>`);
+  btn('Lanjut main',close).focus();
+ }));
+}
+function step(){
+ if(state!='play')return;
+ if(--time<=0){snd([392,330,262,196],.18);show('<p>Waktu habis.</p>');btn('Main lagi',reset);return}
+ if(msgT)msgT--;music();if(p.hurt)p.hurt--;if(p.turbo)p.turbo--;
+ const s=solids();
+ if(p.hurt<70){p.vx=(key.r-key.l)*2;if(p.vx)p.face=Math.sign(p.vx)}
+ p.coy=p.on?6:Math.max(0,p.coy-1);
+ if(key.j&&!jumpHeld&&p.coy){p.vy=p.turbo?-7.2:-6.6;p.coy=0;snd([330,523],.06)}
+ jumpHeld=key.j;
+ p.x=Math.max(cam,Math.min(2500,p.x+p.vx));
+ for(const r of s)if(hit(p,r))p.x=p.vx>0?r.x-p.w:r.x+r.w;
+ p.vy=Math.min(p.vy+.35,6);p.y+=p.vy;p.on=0;
+ let bumped;
+ for(const r of s)if(hit(p,r)){
+  if(p.vy>0){p.y=r.y-p.h;p.on=1}else{p.y=r.y+r.h;if(r.i!==undefined&&!r.done)bumped=r}
+  p.vy=0;
+ }
+ if(bumped){snd([150,300],.07);quiz(bumped);return}
+ if(p.on){const a=GROUND.find(a=>p.x>a[0]+8&&p.x<a[0]+a[1]-24&&p.y==166);if(a)check=Math.max(a[0]+16,p.x-30)}
+ if(p.y>230){penalty();const a=GROUND.find(a=>check>=a[0]&&check<a[0]+a[1]);p.x=Math.max(a[0]+8,check);p.y=166;p.vy=0;p.hurt=60;cam=Math.max(0,p.x-100);say('Ups, jatuh! -100 skor')}
+ for(const f of foes){
+  if(f.dead){f.dead++;continue}
+  f.x+=f.v;if(f.x<f.a||f.x>f.b)f.v*=-1;
+  if(!hit(p,f))continue;
+  if(p.vy>0&&p.y+p.h-f.y<9){f.dead=1;p.vy=-4;score+=200;snd([500,250,125],.05)}
+  else if(!p.hurt){penalty();p.hurt=90;p.vx=p.x<f.x?-3:3;p.vy=-3.5;say('Kena bug! -100 skor')}
+ }
+ coins=coins.filter(c=>{if(hit(p,{x:c.x,y:c.y,w:8,h:10})){coin++;score+=50;snd([988,1319],.06);return false}return true});
+ pops=pops.filter(o=>--o.t>0);
+ cam=Math.max(cam,Math.min(2400-384+80,p.x-150));
+ if(p.x+p.w>2268&&p.x<2278&&p.y+p.h>50){
+  const n=blocks.filter(b=>b.done).length;
+  if(n<5)say(`Menara terkunci: ${n}/5 terminal. Kembali!`,60),p.x=2256;
+  else if(p.on)say('Lompat untuk meraih menara!',30);
+  else{snd([523,659,784,1047,784,1047],.14);score+=Math.ceil(time/60)*5;show(`<p>Kamu menang!</p><p>Kota Sirkuit online kembali.</p><p>Skor akhir: ${score}<br>Koin: ${coin}</p>`);btn('Main lagi',reset)}
+ }
+ if(p.x>2300&&blocks.some(b=>!b.done))p.x=2256;
+}
+function R(c,x,y,w,h){g.fillStyle=c;g.fillRect(Math.round(x),Math.round(y),w,h)}
+function T(t,x,y,c='#fff'){g.fillStyle=c;g.fillText(t,x,y)}
+let tick=0;
+function draw(){
+ tick++;
+ R('#35256b',0,0,384,216);R('#6a3d8f',0,110,384,50);R('#c4618c',0,160,384,56);
+ for(let i=0;i<14;i++){const x=((i*67-cam*.3)%480+480)%480-48,h=40+(i*37)%70;R('#21184a',x,184-h,34,h);for(let y=190-h;y<176;y+=10)for(let k=4;k<30;k+=9)if((i+y+k)%4)R('#ffd97a',x+k,y,3,3)}
+ for(let i=0;i<8;i++){const x=((i*113-cam*.15-tick*.2)%430+430)%430-20,y=30+(i*29)%50;R('#8ff',x,y,6,3);R('#48a',x+8,y+1,3,1)}
+ g.save();g.translate(-Math.round(cam),0);
+ for(const[a,w]of GROUND)for(let x=a;x<a+w;x+=16)for(let y=184;y<216;y+=16){R('#0d5c4a',x,y,16,16);R('#073b31',x+15,y,1,16);R('#e0b040',x+3,y+5,8,1);R('#e0b040',x+10,y+5,1,7);R('#ffe79a',x+9,y+11,3,3);R('#55d6a0',x,y,16,2)}
+ for(const[a,y,w]of BRICK)for(let x=a;x<a+w;x+=16){R('#252a44',x,y,16,16);R('#aeb6d6',x+1,y+1,14,12);R('#dfe4fa',x+3,y+2,10,8);R('#687096',x+6,y+5,4,2)}
+ for(const b of blocks){const{x,y}=b;R('#111',x,y,16,16);R(b.done?'#555a70':'#35c9c0',x+1,y+1,14,11);R('#10233a',x+3,y+3,10,7);R('#888',x+5,y+13,6,2);
+  if(b.done){R('#7f8',x+5,y+6,2,2);R('#7f8',x+7,y+7,2,2);R('#7f8',x+9,y+4,2,3)}else if(tick%40<26){R('#ff5fa2',x+4,y+5,2,2);R('#ff5fa2',x+7,y+5,2,2);R('#ff5fa2',x+10,y+5,2,2)}}
+ for(const c of coins){const w=[8,6,2,6][(tick>>3)%4];R('#ffd23f',c.x+4-w/2,c.y,w,10);R('#a96b00',c.x+3,c.y+2,2,6)}
+ for(const o of pops){R('#222',o.x,o.y,12,10);R('#7fffd0',o.x+3,o.y+2,6,6);for(let k=0;k<12;k+=4){R('#ffd23f',o.x+k+1,o.y-2,2,2);R('#ffd23f',o.x+k+1,o.y+10,2,2)}}
+ for(const f of foes){if(f.dead>30)continue;const{x,y}=f;if(f.dead){R('#9be22d',x,y+9,14,3);continue}
+  R('#9be22d',x+2,y+2,10,8);R('#9be22d',x,y+4,14,4);R('#d8ff8a',x+4,y,1,2);R('#d8ff8a',x+9,y,1,2);R('#b0004e',x+3,y+4,3,2);R('#b0004e',x+8,y+4,3,2);
+  const k=(tick>>3)&1;for(let n=1;n<14;n+=5)R('#2b4a00',x+n+k,y+10,2,2)}
+ R('#dfe4fa',2272,60,3,124);for(let y=80;y<184;y+=20)R('#dfe4fa',2264,y,19,2);R(tick%30<15?'#ff4d6d':'#ffd23f',2268,50,11,11);
+ R('#444b75',2320,136,60,48);R('#35c9c0',2326,126,48,10);R('#10233a',2340,156,20,28);R('#7fffd0',2328,144,8,6);R('#7fffd0',2364,144,8,6);
+ if(!(p.hurt%8>3)){const{x,y}=p,w=p.on&&p.vx?(tick>>3)&1:0;
+  if(p.turbo&&tick%8<4)R('#7fffd066',x-2,y-2,16,22);
+  R('#ff5fa2',x+5,y,2,3);R('#20c4bd',x,y+3,12,8);R('#10233a',x+2,y+5,8,4);R('#fff',x+(p.face>0?7:3),y+6,2,2);
+  R('#f2f4ff',x+2,y+11,8,5);R('#ff5fa2',x+5,y+12,2,2);R('#20c4bd',x+1-w,y+16,4,2);R('#20c4bd',x+7+w,y+16,4,2)}
+ g.restore();
+ g.font='8px "Press Start 2P",monospace';
+ T('KIKO',12,12);T(String(score).padStart(5,'0'),12,22);
+ if(tick%40<30)R('#ffd23f',112,14,6,8);T('x'+String(coin).padStart(2,'0'),122,22);
+ T('LEVEL',206,12);T('1-1',214,22);T('TIME',330,12);T(String(Math.ceil(time/60)),338,22);
+ T('TERMINAL '+blocks.filter(b=>b.done).length+'/5',12,34,'#7fffd0');
+ if(msgT){g.textAlign='center';g.font='7px "Press Start 2P",monospace';R('#000a',8,42,368,14);T(msg,192,52);g.textAlign='left'}
+}
+const map={ArrowLeft:'l',ArrowRight:'r',ArrowUp:'j',' ':'j',a:'l',d:'r',w:'j'};
+addEventListener('keydown',e=>{if(state=='play'&&map[e.key]){e.preventDefault();key[map[e.key]]=1}});
+addEventListener('keyup',e=>{if(map[e.key])key[map[e.key]]=0});
+addEventListener('blur',()=>key.l=key.r=key.j=0);
+for(const b of document.querySelectorAll('[data-k]')){
+ b.onpointerdown=e=>{e.preventDefault();b.setPointerCapture(e.pointerId);key[b.dataset.k]=1};
+ b.onpointerup=b.onpointercancel=b.onlostpointercapture=()=>key[b.dataset.k]=0;
+ b.oncontextmenu=e=>e.preventDefault();
+}
+let last=0,acc=0;
+function loop(t){acc+=Math.min(100,t-last);last=t;while(acc>=16.67){step();acc-=16.67}draw();requestAnimationFrame(loop)}
+reset();requestAnimationFrame(loop);
+</script>
+</body>
+</html>
